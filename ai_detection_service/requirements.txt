@@ -1,0 +1,105 @@
+# The block below (through wrapt, unpinned) are all real TensorFlow/Keras
+# runtime dependencies with hard-pinned versions left over from before
+# tensorflow was reintroduced ("Day 5") - flatbuffers and protobuf's old
+# pins already proved genuinely incompatible with tensorflow==2.21.0's
+# actual floors (caught via real failed `pip install` runs, not guessed),
+# so unpinning the rest of this same dependency family up front rather
+# than hitting each conflict one rebuild at a time. numpy/h5py are NOT
+# unpinned here - Day 5 already confirmed those two specific pins satisfy
+# tensorflow 2.21.0's requirements.
+absl-py
+amqp==5.3.1
+asgiref==3.8.1
+astunparse
+async-timeout==5.0.1
+billiard==4.2.1
+boto3==1.34.34
+celery==5.4.0
+certifi==2024.12.14
+charset-normalizer==3.4.1
+click==8.1.8
+click-didyoumean==0.3.1
+click-plugins==1.1.1
+click-repl==0.3.0
+confluent-kafka==2.8.0
+Django==5.1.5
+django-cors-headers==4.3.1
+djangorestframework==3.15.2
+djangorestframework_simplejwt==5.5.0
+drf-spectacular==0.28.0
+dj-database-url==2.1.0
+# Unpinned (was ==25.1.24) - tensorflow==2.21.0 below requires >=25.9.23,
+# a real conflict caught on 2026-08-07 when this file's exact pins were
+# installed together (isolated venv testing during "Day 5" missed it
+# since it didn't install the full pinned file). Let pip resolve a
+# version that satisfies tensorflow's floor instead of re-guessing one.
+flatbuffers
+gast
+google-pasta
+grpcio
+gunicorn==21.2.0
+h5py==3.12.1
+idna==3.10
+kafka-python==2.0.2
+# Bumped from 3.8.0 -> 3.12.0 (added 2026-08-06, "Day 5"): confirmed via a
+# real `pip install` attempt that tensorflow==2.21.0 (below) hard-requires
+# keras>=3.12.0 - 3.8.0 makes pip's dependency resolution fail outright, it
+# is NOT actually compatible despite looking like a pre-existing, untouched
+# pin. 3.12.0 is the exact floor tensorflow 2.21.0 declares (see its PyPI
+# metadata), chosen over a newer keras release to stay as close as possible
+# to "the minimum tensorflow 2.21.0 itself was built/tested against."
+keras==3.12.0
+kombu==5.4.2
+libclang
+Markdown==3.7
+markdown-it-py==3.0.0
+MarkupSafe==3.0.2
+mdurl==0.1.2
+ml-dtypes
+namex
+numpy==2.0.2
+opt_einsum
+optree
+packaging
+pillow==11.1.0
+prompt_toolkit==3.0.50
+protobuf
+psycopg2==2.9.10
+Pygments==2.19.1
+PyJWT==2.9.0
+python-dateutil==2.9.0.post0
+pytz==2025.2
+redis==5.2.1
+reportlab==4.4.2
+requests==2.32.3
+rich==13.9.4
+setuptools
+six
+sqlparse==0.5.3
+# tensorboard left commented out - pip resolves it automatically as a
+# transitive dependency of tensorflow, so pinning it separately here risks
+# a version conflict with whatever tensorflow==2.21.0 below actually wants.
+# tensorboard==2.18.0
+# tensorboard-data-server==0.7.2
+# Local ML model ("Day 5", added 2026-08-06, see detection/local_model.py):
+# bumped from the previously-commented 2.18.0 pin to 2.21.0 - that's the
+# version the model (detection/ml_models/plant_disease_prediction_model.keras)
+# was actually built and validated against (Plant-Detection-Model/CLAUDE.md).
+# .keras-format load compatibility across the 2.18->2.21 gap was never
+# verified by anyone, so matching the validated version is the safer choice.
+# See the keras==3.12.0 comment above - the previously-committed keras pin
+# turned out to be incompatible with this tensorflow version and had to
+# move too. numpy==2.0.2 and h5py==3.12.1 above already satisfy what this
+# tensorflow version requires (numpy>=1.26.0, h5py>=3.11.0,<3.15.0 per its
+# PyPI metadata) - no change needed there.
+tensorflow==2.21.0
+# tensorflow-io-gcs-filesystem==0.37.1
+termcolor
+typing_extensions
+tzdata==2025.1
+urllib3==2.3.0
+vine==5.1.0
+wcwidth==0.2.13
+Werkzeug==3.1.3
+wheel==0.45.1
+wrapt

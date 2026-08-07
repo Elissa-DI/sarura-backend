@@ -1,0 +1,23 @@
+spring:
+  profiles:
+    active: native
+  application:
+    name: configuration-server
+
+  cloud:
+    config:
+      server:
+        native:
+          search-locations: classpath:/configurations
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+server:
+  port: 8888

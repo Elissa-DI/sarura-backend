@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-management
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: user-management
+  template:
+    metadata:
+      labels:
+        app: user-management
+    spec:
+      imagePullSecrets:
+        - name: regcred
+      containers:
+        - name: user-management-service
+          image: registry.digitalocean.com/abayisenga-registry/user-management-service:latest
+          ports:
+            - containerPort: 8822
+          env:
+            - name: SPRING_DATASOURCE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: user-management-db-credentials
+                  key: datasource-url
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: user-management-db-credentials
+                  key: datasource-username
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: user-management-db-credentials
+                  key: datasource-password
+          # Create the referenced Secret out-of-band (kubectl create secret generic
+          # user-management-db-credentials --from-literal=... ), never commit real
+          # values here. The DigitalOcean-managed Postgres password previously
+          # hardcoded in this file was exposed in git history and must be rotated
+          # from the DigitalOcean dashboard regardless of this fix.
+
+
+---
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-management
+spec:
+  ports:
+    - port: 8822
+  selector:
+    app: user-management

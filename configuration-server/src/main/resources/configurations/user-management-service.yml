@@ -1,0 +1,62 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/sarura_users_db
+    username: pacifique
+    password: myPassword123
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    database: postgresql
+    show-sql: true
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+
+
+  flyway:
+    enabled: true
+    user: pacifique
+    base-on-migrate: true
+    password: myPassword123
+    driver-class-name: org.postgresql.Driver
+    locations: classpath:db/migration
+    baseline-version: 1
+    baseline-description: "init"
+  devtools:
+    restart:
+      enabled: true
+    livereload:
+      enabled: true
+
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    username: ${MAIL_USERNAME}
+    password: ${MAIL_PASSWORD}
+    port: ${MAIL_PORT:587}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://discovery-server:8761/eureka/
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    hostname: ${EUREKA_INSTANCE_HOSTNAME:localhost}
+
+springdoc:
+  api-docs:
+    path: /api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+server:
+  port: 8822
+
+jwt:
+  secretKey: ${JWT_SECRET_KEY}
+
+admin:
+  bootstrap:
+    email: ${ADMIN_BOOTSTRAP_EMAIL:admin@sarura.local}
+    password: ${ADMIN_BOOTSTRAP_PASSWORD:}

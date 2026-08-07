@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Verify Your Email</title>
+</head>
+<body style="background-color: white; color: #4a4a4a; font-family: Arial, sans-serif;">
+<div style="max-width: 600px; margin: 0 auto; padding: 24px; background-color: white; border: 1px solid #e2e2e2; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1); border-radius: 8px;">
+    <div style="text-align: center; margin-bottom: 24px;">
+        <h1 style="font-size: 24px; font-weight: bold; color: #006CB7;">Verify Your Email</h1>
+    </div>
+    <div style="margin-bottom: 16px;">
+        <p style="font-size: 18px;">
+            Dear <span th:text="${fullName}">User</span>,
+        </p>
+        <p style="margin-top: 8px;">
+            Thanks for signing up with Sarura. Use the following code to verify your email address:
+        </p>
+    </div>
+    <div style="text-align: center; margin-bottom: 16px; background-color: #f5f5f5; padding: 24px; border-radius: 8px; width: 70%; margin-left: auto; margin-right: auto;">
+        <span style="display: inline-block; padding: 8px; color: #006CB7; font-size: 24px; font-weight: bold; letter-spacing: 4px;" th:text="${code}">000AAA</span>
+    </div>
+    <div style="margin-top: 24px;">
+        <p style="font-size: 14px; color: #7a7a7a; text-align: center;">
+            This code will expire in 15 minutes. If you didn't create an account with Sarura, you can safely ignore this email.
+        </p>
+    </div>
+</div>
+
+</body>
+</html>

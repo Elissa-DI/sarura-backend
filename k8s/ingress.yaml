@@ -1,0 +1,48 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sarura-backend-ingress
+  namespace: sarura-backend
+  annotations:
+    kubernetes.io/ingress.class: "nginx"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "20m"
+spec:
+  rules:
+  - host: api.sarura.example.com  # Replace with your actual domain
+    http:
+      paths:
+      - path: /api/users
+        pathType: Prefix
+        backend:
+          service:
+            name: user-management
+            port:
+              number: 8822
+      - path: /api/cameras
+        pathType: Prefix
+        backend:
+          service:
+            name: camera-service
+            port:
+              number: 8877
+      - path: /api/ai
+        pathType: Prefix
+        backend:
+          service:
+            name: ai-detection
+            port:
+              number: 8000
+      - path: /eureka
+        pathType: Prefix
+        backend:
+          service:
+            name: discovery-server
+            port:
+              number: 8761
+  # TLS configuration - uncomment when you have certificates
+  # tls:
+  # - hosts:
+  #   - api.sarura.example.com
+  #   secretName: sarura-tls-secret

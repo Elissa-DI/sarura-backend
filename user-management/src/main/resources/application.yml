@@ -1,0 +1,17 @@
+spring:
+  config:
+    import: optional:configserver:${SPRING_CLOUD_CONFIG_URI:http://localhost:8888}
+  application:
+    name: user-management-service
+  cloud:
+    config:
+      uri: ${SPRING_CLOUD_CONFIG_URI:http://localhost:8888}
+      fail-fast: false
+
+
+
+
+logging:
+  level:
+    springframework: DEBUG
+

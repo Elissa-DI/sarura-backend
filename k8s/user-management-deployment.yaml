@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-management
+  namespace: sarura-backend
+  labels:
+    app: user-management
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: user-management
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: user-management
+    spec:
+      containers:
+      - name: user-management
+        image: ${DOCKER_REGISTRY}/sarura-backend/user-management:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8822
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "200m"
+          limits:
+            memory: "1Gi"
+            cpu: "500m"
+        readinessProbe:
+          httpGet:
+            path: /actuator/health
+            port: 8822
+          initialDelaySeconds: 90
+          periodSeconds: 10
+          timeoutSeconds: 5
+        livenessProbe:
+          httpGet:
+            path: /actuator/health
+            port: 8822
+          initialDelaySeconds: 180
+          periodSeconds: 30
+          timeoutSeconds: 5
+        env:
+        - name: SPRING_PROFILES_ACTIVE
+          value: "k8s"
+        - name: SPRING_CONFIG_IMPORT
+          value: "optional:configserver:http://config-server:8888/"
+        - name: SPRING_DATASOURCE_URL
+          value: "jdbc:postgresql://postgres:5432/users"
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secrets
+              key: username
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secrets
+              key: password
+        - name: JWT_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: user-management-secrets
+              key: jwt-secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-management
+  namespace: sarura-backend
+spec:
+  selector:
+    app: user-management
+  ports:
+  - port: 8822
+    targetPort: 8822
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: user-management-secrets
+  namespace: sarura-backend
+type: Opaque
+data:
+  jwt-secret: eW91cl9zZWNyZXRfa2V5X2hlcmU=  # base64 encoded "your_secret_key_here"

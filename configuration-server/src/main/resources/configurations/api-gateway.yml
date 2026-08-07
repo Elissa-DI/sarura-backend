@@ -1,0 +1,59 @@
+spring:
+  cloud:
+    gateway:
+      globalcors:
+        corsConfigurations:
+          '[/**]':
+            allowedOrigins: "*"
+            allowedMethods:
+              - GET
+              - POST
+              - PUT
+              - DELETE
+            allowedHeaders: "*"
+      discovery:
+        locator:
+          enabled: true
+      routes:
+        - id: user-management-service
+          uri: lb://USER-MANAGEMENT-SERVICE
+          predicates:
+            - Path=/api/v1/user/**,/api/v1/auth/**
+        - id: notification-service
+          uri: lb://NOTIFICATION-SERVICE
+          predicates:
+            - Path=/api/v1/notifications/**
+        - id: activities-service
+          uri: lb://ACTIVITIES-SERVICE
+          predicates:
+            - Path=/api/v1/activities/**
+        - id: camera-service
+          uri: lb://CAMERA-SERVICE
+          predicates:
+            - Path=/api/v1/image/**
+        - id: camera-service-folders
+          uri: lb://CAMERA-SERVICE
+          predicates:
+            - Path=/api/v1/folders/**
+        - id: market-service
+          uri: lb://MARKET-SERVICE
+          predicates:
+            - Path=/api/v1/requirements/**,/api/v1/product/**
+        - id: detection-service
+          uri: ${DJANGO_SERVICE_URL:http://detection-service:8000}
+          predicates:
+            - Path=/ai/**,/admin/**
+
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://discovery-server:8761/eureka/
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    hostname: ${EUREKA_INSTANCE_HOSTNAME:localhost}
+
+server:
+  port: 8866

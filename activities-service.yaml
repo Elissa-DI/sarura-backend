@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: activities-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: activities-service
+  template:
+    metadata:
+      labels:
+        app: activities-service
+    spec:
+      imagePullSecrets:
+        - name: regcred
+      containers:
+        - name: activities-service
+          image: registry.digitalocean.com/abayisenga-registry/activities-service:latest
+
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: "prod"
+          ports:
+            - containerPort: 8855
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: activities-service
+spec:
+  ports:
+    - port: 8855
+  selector:
+    app: activities-service

@@ -1,0 +1,293 @@
+services:
+  # PostgreSQL - single instance, one database per service (see init_db.sql)
+  postgres:
+    image: postgres:15-alpine
+    container_name: sarura-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pacifique}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-myPassword123}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./init_db.sql:/docker-entrypoint-initdb.d/init_db.sql
+    networks:
+      - sarura-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pacifique}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: sarura-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - sarura-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "2181"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: sarura-kafka
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    networks:
+      - sarura-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+  config-server:
+    build:
+      context: ./configuration-server
+      dockerfile: Dockerfile
+    container_name: sarura-config-server
+    ports:
+      - "8888:8888"
+    networks:
+      - sarura-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8888/actuator/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+  discovery-server:
+    build:
+      context: ./discovery-server
+      dockerfile: Dockerfile
+    container_name: sarura-discovery-server
+    ports:
+      - "8761:8761"
+    networks:
+      - sarura-network
+    depends_on:
+      config-server:
+        condition: service_healthy
+    environment:
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888/
+    restart: unless-stopped
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    container_name: sarura-api-gateway
+    ports:
+      - "8866:8866"
+    networks:
+      - sarura-network
+    depends_on:
+      - discovery-server
+      - config-server
+    environment:
+      - SPRING_CLOUD_CONFIG_URI=http://config-server:8888
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888/
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://discovery-server:8761/eureka/
+      - EUREKA_INSTANCE_HOSTNAME=api-gateway
+      - DJANGO_SERVICE_URL=${DJANGO_SERVICE_URL:-http://ai-detection:8000}
+    restart: unless-stopped
+
+  user-management:
+    build:
+      context: ./user-management
+      dockerfile: Dockerfile
+    container_name: sarura-user-management
+    ports:
+      - "8822:8822"
+    networks:
+      - sarura-network
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    environment:
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888/
+      - SPRING_DATASOURCE_URL=${AUTH_DB_URL:-jdbc:postgresql://postgres:5432/sarura_users_db}
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://discovery-server:8761/eureka/
+      - EUREKA_INSTANCE_HOSTNAME=user-management
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set in .env}
+      - ADMIN_BOOTSTRAP_EMAIL=${ADMIN_BOOTSTRAP_EMAIL:-admin@sarura.local}
+      - ADMIN_BOOTSTRAP_PASSWORD=${ADMIN_BOOTSTRAP_PASSWORD:-}
+      - MAIL_HOST=${MAIL_HOST:-smtp.gmail.com}
+      - MAIL_USERNAME=${MAIL_USERNAME}
+      - MAIL_PASSWORD=${MAIL_PASSWORD}
+      - MAIL_PORT=${MAIL_PORT:-587}
+    restart: unless-stopped
+
+  camera-service:
+    build:
+      context: ./camera-service
+      dockerfile: Dockerfile
+    container_name: sarura-camera-service
+    ports:
+      - "8877:8877"
+    networks:
+      - sarura-network
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    environment:
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888/
+      - SPRING_DATASOURCE_URL=${CAMERA_DB_URL:-jdbc:postgresql://postgres:5432/sarura_camera_db}
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://discovery-server:8761/eureka/
+      - EUREKA_INSTANCE_HOSTNAME=camera-service
+      - USER_SERVICE_URL=http://user-management:8822
+      - AI_SERVICE_URL=http://ai-detection:8000/ai/detect/
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-1}
+    restart: unless-stopped
+
+  activities-service:
+    build:
+      context: ./activities-service
+      dockerfile: Dockerfile
+    container_name: sarura-activities-service
+    ports:
+      - "8855:8855"
+    networks:
+      - sarura-network
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    environment:
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888/
+      - SPRING_DATASOURCE_URL=${ACTIVITIES_DB_URL:-jdbc:postgresql://postgres:5432/sarura_activities_db}
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://discovery-server:8761/eureka/
+      - EUREKA_INSTANCE_HOSTNAME=activities-service
+      - USER_SERVICE_URL=http://user-management:8822
+    restart: unless-stopped
+
+  market-service:
+    build:
+      context: ./market-service
+      dockerfile: Dockerfile
+    container_name: sarura-market-service
+    ports:
+      - "8800:8800"
+    networks:
+      - sarura-network
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    environment:
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888/
+      - SPRING_DATASOURCE_URL=${MARKETS_DB_URL:-jdbc:postgresql://postgres:5432/sarura_markets_db}
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://discovery-server:8761/eureka/
+      - EUREKA_INSTANCE_HOSTNAME=market-service
+      - USER_SERVICE_URL=http://user-management:8822
+    restart: unless-stopped
+
+  notification-service:
+    build:
+      context: ./notification-service
+      dockerfile: Dockerfile
+    container_name: sarura-notification-service
+    ports:
+      - "8833:8833"
+    networks:
+      - sarura-network
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888/
+      - SPRING_DATASOURCE_URL=${NOTIFICATIONS_DB_URL:-jdbc:postgresql://postgres:5432/notifications_db}
+      - SPRING_JPA_HIBERNATE_DDL_AUTO=update
+      - SPRING_KAFKA_CONSUMER_BOOTSTRAP_SERVERS=kafka:9092
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://discovery-server:8761/eureka/
+      - EUREKA_INSTANCE_HOSTNAME=notification-service
+      - USER_SERVICE_URL=http://user-management:8822
+    restart: unless-stopped
+
+  ai-detection:
+    build:
+      context: ./ai_detection_service
+      dockerfile: Dockerfile
+    container_name: sarura-ai-detection
+    ports:
+      - "8000:8000"
+    networks:
+      - sarura-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      user-management:
+        condition: service_started
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=disease_detection
+      - DB_USER=${DB_USER:-pacifique}
+      - DB_PASSWORD=${DB_PASSWORD:-myPassword123}
+      - KAFKA_BROKER=kafka:9092
+      - KAFKA_NOTIFICATION_URL=${NOTIFICATION_SERVICE_URL:-http://notification-service:8833/api/v1/notifications}
+      - USER_MANAGEMENT_API_URL=${USER_MANAGEMENT_URL:-http://user-management:8822/api/v1/user/me}
+      - PYTHONUNBUFFERED=1
+      - DEBUG=False
+      - ALLOWED_HOSTS=*
+      - PLANT_ID_API_KEY=${PLANT_ID_API_KEY}
+      - USE_LOCAL_MODEL=${USE_LOCAL_MODEL:-False}
+      - DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-1}
+    volumes:
+      - ./ai_detection_service:/app
+    restart: unless-stopped
+
+networks:
+  sarura-network:
+    driver: bridge
+
+volumes:
+  postgres-data:
