@@ -151,14 +151,29 @@ def _synthesize_plant_id_results(label, confidence, description, image_url, trea
 
     IMPORTANT: the mobile app dereferences several of these fields WITHOUT
     optional chaining (`.input.images[0]`, `.details.classification.map`,
-    `.details.treatment.biological.map`, `.details.treatment.prevention.map`
-    - verified against sarura-mobile-app/app/(modals)/diagnosis/index.tsx
+    `.details.treatment.biological.map`, `.details.treatment.prevention.map`,
+    and - as of the diagnosis screen's 2026-08 redesign -
+    `.result.is_healthy.binary` / `.result.is_plant.probability` too -
+    verified against sarura-mobile-app/app/(modals)/diagnosis/index.tsx
     and treatment.tsx), so they must always be present as the right type
     (arrays, even if empty) or those screens will crash on the local-model
-    path. `treatment` is our own DiseaseTreatment match (see
-    _match_disease_treatment) if one was found - its long-form
-    treatment/prevention text gets wrapped as a single-item list to fill
-    Plant.id's per-item "biological"/"prevention" list shape."""
+    AND historical-detection paths (get_detection_detail() below calls this
+    for every past detection, regardless of whether it originally came from
+    Plant.id or the local model - DiseaseDetection only persists the
+    flattened disease_name/confidence_level/description, never Plant.id's
+    original is_healthy/is_plant blocks, so there is no real value to
+    recover here even for a detection that originally went through
+    Plant.id). `is_plant`/`is_healthy` below are therefore reasonable
+    synthesized defaults, not real model output: this function only ever
+    runs when a disease label was already identified, so `is_plant` is
+    always true (the image was already treated as plant matter) and
+    `is_healthy` is always false (there is, by definition, a diagnosed
+    disease) - `is_healthy.probability` uses `1 - confidence` as a rough
+    inverse proxy so it at least moves in a sensible direction. `treatment`
+    is our own DiseaseTreatment match (see _match_disease_treatment) if one
+    was found - its long-form treatment/prevention text gets wrapped as a
+    single-item list to fill Plant.id's per-item "biological"/"prevention"
+    list shape."""
     biological = [treatment.treatment] if treatment else []
     prevention = [treatment.prevention] if treatment else []
 
@@ -167,6 +182,16 @@ def _synthesize_plant_id_results(label, confidence, description, image_url, trea
             "images": [image_url],
         },
         "result": {
+            "is_plant": {
+                "probability": 1.0,
+                "threshold": 0.5,
+                "binary": True,
+            },
+            "is_healthy": {
+                "probability": max(0.0, 1.0 - confidence),
+                "threshold": 0.5,
+                "binary": False,
+            },
             "disease": {
                 "suggestions": [
                     {
@@ -302,20 +327,31 @@ def disease_detect(request):
             if isinstance(farmer_email, JsonResponse):
                 return farmer_email
 
-            # Create a new disease detection record
-            DiseaseDetection.objects.create(
+            # Create a new disease detection record. `raw_plant_id_results`
+            # persists the FULL response (real Plant.id JSON, or the local
+            # model's synthesized equivalent) - not just the flattened
+            # name/confidence/description above - so get_detection_detail()
+            # can later replay the real similar-disease suggestions, real
+            # treatment lists, and real is_plant/is_healthy blocks instead
+            # of re-synthesizing a lossy stand-in.
+            detection = DiseaseDetection.objects.create(
                 farmer_email=farmer_email,
                 image_url=image_url,
                 disease_name=disease_name,
                 confidence_level=confidence_score,
                 description=description,
                 latitude=latitude,
-                longitude=longitude
+                longitude=longitude,
+                raw_plant_id_results=plant_results,
             )
 
             # Publish to Kafka - include farmer_email so notification-service can
-            # address the resulting alert to this farmer instead of broadcasting it
-            kafka_payload = {**plant_results, "farmer_email": farmer_email}
+            # address the resulting alert to this farmer instead of broadcasting it,
+            # and detection_id (added 2026-08-11) so the saved Notification can
+            # carry a real reference back to this scan - lets the mobile app deep-link
+            # a tapped ALERT straight to GET /ai/detections/<id>/ instead of just
+            # showing static text with no way to open the actual result.
+            kafka_payload = {**plant_results, "farmer_email": farmer_email, "detection_id": detection.id}
             producer.produce(KAFKA_TOPIC, json.dumps(kafka_payload).encode("utf-8"))
             producer.flush()
             print(f"Published to Kafka: {json.dumps(kafka_payload)}")
@@ -440,12 +476,23 @@ def list_detections(request):
 
 
 def get_detection_detail(request, detection_id):
-    """A single past detection, re-synthesized into the exact same
+    """A single past detection, in the exact same
     {plant_id_results, sarura_treatment_info} shape disease_detect() returns
     - lets the mobile results screen render a historical scan (tapped from
-    Saved Analysis / a field's detection map) with zero changes to its
-    existing parsing logic, same trick disease_detect() already uses for the
-    local-model path (_synthesize_plant_id_results)."""
+    Recent Scans / History / a field's detection map) with zero changes to
+    its existing parsing logic.
+
+    Prefers the REAL response captured at detect time
+    (detection.raw_plant_id_results - added 2026-08-11) over re-synthesizing
+    one: only that raw response has the full similar-disease suggestions,
+    real treatment.biological/prevention/chemical lists, and real
+    is_plant/is_healthy blocks. Falls back to
+    _synthesize_plant_id_results() (same trick disease_detect() uses for the
+    local-model path) only for rows created before that field existed -
+    those genuinely have nothing more than the flattened
+    name/confidence/description to work with, so a historical view of one
+    will still show empty similar-diseases/treatment lists and a synthesized
+    is_plant/is_healthy, unlike detections made after this fix."""
     if request.method != "GET":
         return JsonResponse({"error": "Method not allowed"}, status=405)
 
@@ -462,13 +509,16 @@ def get_detection_detail(request, detection_id):
         return JsonResponse({"error": "Detection not found"}, status=404)
 
     matched_treatment = _match_disease_treatment(detection.disease_name)
-    plant_id_results = _synthesize_plant_id_results(
-        detection.disease_name,
-        detection.confidence_level,
-        detection.description or "",
-        detection.image_url,
-        matched_treatment,
-    )
+    if detection.raw_plant_id_results:
+        plant_id_results = detection.raw_plant_id_results
+    else:
+        plant_id_results = _synthesize_plant_id_results(
+            detection.disease_name,
+            detection.confidence_level,
+            detection.description or "",
+            detection.image_url,
+            matched_treatment,
+        )
     sarura_treatment_info = _serialize_treatment(matched_treatment) if matched_treatment else None
 
     return JsonResponse(

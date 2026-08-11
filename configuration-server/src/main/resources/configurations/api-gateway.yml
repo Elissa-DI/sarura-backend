@@ -9,6 +9,7 @@ spring:
               - GET
               - POST
               - PUT
+              - PATCH
               - DELETE
             allowedHeaders: "*"
       discovery:
@@ -23,6 +24,10 @@ spring:
           uri: lb://NOTIFICATION-SERVICE
           predicates:
             - Path=/api/v1/notifications/**
+        - id: notification-service-ws
+          uri: lb://NOTIFICATION-SERVICE
+          predicates:
+            - Path=/ws/**
         - id: activities-service
           uri: lb://ACTIVITIES-SERVICE
           predicates:
@@ -39,6 +44,14 @@ spring:
           uri: lb://MARKET-SERVICE
           predicates:
             - Path=/api/v1/requirements/**,/api/v1/product/**
+        - id: market-service-messages
+          uri: lb://MARKET-SERVICE
+          predicates:
+            - Path=/api/v1/messages/**
+        - id: market-service-orders
+          uri: lb://MARKET-SERVICE
+          predicates:
+            - Path=/api/v1/orders/**
         - id: detection-service
           uri: ${DJANGO_SERVICE_URL:http://detection-service:8000}
           predicates:

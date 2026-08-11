@@ -4,6 +4,7 @@ package com.sarura.user_management.exceptions.handlers;
 import com.sarura.user_management.entities.domain.ApiResponse;
 import com.sarura.user_management.exceptions.BadRequestException;
 import com.sarura.user_management.exceptions.EmailNotVerifiedException;
+import com.sarura.user_management.exceptions.InvalidRefreshTokenException;
 import com.sarura.user_management.exceptions.UserExistsException;
 import com.sarura.user_management.exceptions.UserNotFoundException;
 import org.apache.http.protocol.HTTP;
@@ -56,6 +57,12 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ResponseEntity<?> userExistsException(UserExistsException e){
         return new ApiResponse<>(HttpStatus.BAD_REQUEST,null,e.getMessage()).toResponseEntity();
+    }
+
+    @ExceptionHandler(InvalidRefreshTokenException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    public ResponseEntity<?> invalidRefreshTokenException(InvalidRefreshTokenException e){
+        return new ApiResponse<>(HttpStatus.UNAUTHORIZED,null,e.getMessage()).toResponseEntity();
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

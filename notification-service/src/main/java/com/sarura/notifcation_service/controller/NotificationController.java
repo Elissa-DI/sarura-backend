@@ -38,6 +38,31 @@ public class NotificationController {
         return new ResponseEntity<>(HttpStatus.NO_CONTENT);
     }
 
+    @PatchMapping("/{id}/read")
+    public ResponseEntity<ApiResponse<Notification>> markAsRead(
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @PathVariable String id) {
+        String email = resolveCallerEmail(authHeader);
+        Notification updated = notificationService.markAsRead(id, email);
+        return new ApiResponse<>(HttpStatus.OK, updated, "Notification marked as read").toResponseEntity();
+    }
+
+    @PatchMapping("/read-all")
+    public ResponseEntity<ApiResponse<Void>> markAllAsRead(
+            @RequestHeader(value = "Authorization", required = false) String authHeader) {
+        String email = resolveCallerEmail(authHeader);
+        notificationService.markAllAsRead(email);
+        // Explicit <Void> witness on both the constructor and the method's
+        // return type - a bare diamond `new ApiResponse<>(..., null, ...)`
+        // infers T=Object here (from the null argument), and
+        // ResponseEntity<ApiResponse<Object>> does NOT satisfy
+        // ResponseEntity<ApiResponse<?>> (generics are invariant, and that
+        // invariance applies at this nested position even though a bare
+        // `ApiResponse<?> x = new ApiResponse<Object>(...)` would be fine) -
+        // this was a real compile error, not just a style nit.
+        return new ApiResponse<Void>(HttpStatus.OK, null, "All notifications marked as read").toResponseEntity();
+    }
+
     private String resolveCallerEmail(String authHeader) {
         if (authHeader == null || authHeader.isBlank()) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authorization header is required");

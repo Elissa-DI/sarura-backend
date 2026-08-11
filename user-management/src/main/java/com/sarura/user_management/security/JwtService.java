@@ -1,11 +1,14 @@
 package com.sarura.user_management.security;
 
 
+import com.sarura.user_management.entities.BlacklistedToken;
+import com.sarura.user_management.repository.BlacklistedTokenRepository;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
+import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,17 +17,21 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.function.Function;
 
 @Service
+@RequiredArgsConstructor
 public class JwtService {
     private static final Logger log = LoggerFactory.getLogger(JwtService.class);
 
+    private final BlacklistedTokenRepository blacklistedTokenRepository;
 
     @Value("${jwt.secretKey}")
     private String SECRET_KEY;
-    private final Set<String> invalidatedTokens = new HashSet<>();
+
     private boolean isTokenExpired(String token) {
         return extractExpiration(token).before(new Date());
 
@@ -36,10 +43,10 @@ public class JwtService {
 
     public boolean isValid(String token, UserDetails user) {
         String username = extractUsername(token);
-        // Note: isTokenInvalidated() is backed by an in-memory HashSet, so invalidated
-        // tokens (from logout) won't survive a service restart and aren't shared across
-        // multiple instances of this service. Would need Redis or similar to fix properly
-        // - out of scope here, just documenting the known limitation.
+        // isTokenInvalidated() is now backed by a real DB table (BlacklistedToken /
+        // BlacklistedTokenRepository) rather than an in-memory HashSet, so invalidated
+        // tokens (from logout) survive a service restart and are shared across every
+        // instance of this service.
         return (username.equals(user.getUsername())) && !isTokenExpired(token) && !isTokenInvalidated(token);
     }
 
@@ -78,11 +85,24 @@ public class JwtService {
     }
 
     public void invalidateToken(String token) {
-        invalidatedTokens.add(token);
+        // Store the token's own expiry (from its `exp` claim) alongside it, so the
+        // scheduled cleanup job (tasks/DeleteExpiredBlacklistedTokens) knows when this
+        // row is safe to purge - once a token naturally expires it no longer needs to be
+        // blacklisted, since isTokenExpired() already rejects it on its own.
+        LocalDateTime expiresAt = extractExpiration(token).toInstant()
+                .atZone(ZoneId.systemDefault())
+                .toLocalDateTime();
+
+        BlacklistedToken blacklistedToken = BlacklistedToken.builder()
+                .token(token)
+                .blacklistedAt(LocalDateTime.now())
+                .expiresAt(expiresAt)
+                .build();
+        blacklistedTokenRepository.save(blacklistedToken);
     }
 
     public boolean isTokenInvalidated(String token) {
-        return invalidatedTokens.contains(token);
+        return blacklistedTokenRepository.existsByToken(token);
     }
     public static String populateAuthorities(Collection<? extends GrantedAuthority> authorities) {
         Set<String> auths = new HashSet<>();

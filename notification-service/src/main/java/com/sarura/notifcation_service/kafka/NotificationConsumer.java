@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sarura.notifcation_service.repository.NotificationRepository;
 import com.sarura.notifcation_service.entities.Notification;
 import com.sarura.notifcation_service.entities.NotificationType;
+import com.sarura.notifcation_service.websocket.NotificationWebSocketHandler;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -23,6 +24,26 @@ import java.time.ZoneId;
 public class NotificationConsumer {
     private final NotificationRepository notificationRepository;
     private final ObjectMapper objectMapper;
+    private final NotificationWebSocketHandler notificationWebSocketHandler;
+
+    // Pushes a just-saved notification over WebSocket to whoever should see it
+    // live right now - broadcast (recipientEmail null) goes to every connected
+    // session, per-user (ALERT) goes only to that farmer's own session(s). A
+    // push failure (nobody connected, a session write error) never affects the
+    // already-committed DB row - this is best-effort real-time delivery on top
+    // of the durable GET /api/v1/notifications history, not a replacement for it.
+    private void pushLive(Notification saved) {
+        try {
+            String payload = objectMapper.writeValueAsString(saved);
+            if (saved.getRecipientEmail() != null) {
+                notificationWebSocketHandler.sendToUser(saved.getRecipientEmail(), payload);
+            } else {
+                notificationWebSocketHandler.broadcast(payload);
+            }
+        } catch (Exception e) {
+            log.warn("Could not push notification {} over WebSocket: {}", saved.getId(), e.getMessage());
+        }
+    }
 
     @KafkaListener(
             topics = "disease-detected",
@@ -54,6 +75,13 @@ public class NotificationConsumer {
                     .path("suggestions").get(0).path("details").path("treatment").toString();
             String moreInfoUrl = jsonNode.path("result").path("disease")
                     .path("suggestions").get(0).path("details").path("url").asText("No URL available.");
+            // The DiseaseDetection row's own id, threaded through from
+            // ai_detection_service's Kafka payload (detection/views.py) - lets
+            // the mobile app deep-link a tapped ALERT straight to that scan's
+            // results via the existing GET /ai/detections/<id>/ endpoint.
+            // "null"/blank if a payload predates this field - referenceId just
+            // stays unset, tap-to-navigate degrades to a no-op for those.
+            String detectionId = jsonNode.path("detection_id").asText(null);
 
             // Extract timestamp
             String dateTimeStr = jsonNode.path("input").path("datetime").asText();
@@ -80,9 +108,11 @@ public class NotificationConsumer {
                     .message(notificationMessage)
                     .timestamp(timestamp)
                     .recipientEmail(farmerEmail)
+                    .referenceId(detectionId)
                     .build();
 
-            notificationRepository.save(notification);
+            Notification saved = notificationRepository.save(notification);
+            pushLive(saved);
 
             log.info("✅ Notification saved successfully for disease: {}", detectedDisease);
 
@@ -99,13 +129,14 @@ public class NotificationConsumer {
     public void consumeNewsNotifications(@Payload String message) {
         log.info("📰 Consuming News notification: {}", message);
         try {
-            notificationRepository.save(
+            Notification saved = notificationRepository.save(
                     Notification.builder()
                             .type(NotificationType.NEWS)
                             .message(message)
                             .timestamp(LocalDateTime.now())
                             .build()
             );
+            pushLive(saved);
             log.info("✅ News notification saved");
         } catch (Exception e) {
             log.error("❌ Error saving news notification: {}", e.getMessage(), e);
@@ -119,13 +150,14 @@ public class NotificationConsumer {
     public void consumeSystemNotifications(@Payload String message) {
         log.info("⚙️ Consuming System notification: {}", message);
         try {
-            notificationRepository.save(
+            Notification saved = notificationRepository.save(
                     Notification.builder()
                             .type(NotificationType.SYSTEM)
                             .message(message)
                             .timestamp(LocalDateTime.now())
                             .build()
             );
+            pushLive(saved);
             log.info("✅ System notification saved");
         } catch (Exception e) {
             log.error("❌ Error saving system notification: {}", e.getMessage(), e);

@@ -1,0 +1,18 @@
+# Test-only overrides. The main application.yml pulls config from a live
+# config-server (optional:configserver:...) and registers with Eureka via
+# spring-cloud-starter-config/netflix-eureka-client - neither is available
+# (or wanted) while running unit/slice tests in isolation, so both are
+# disabled here. @DataJpaTest also auto-configures an embedded datasource
+# (H2, added as a test-scope dependency) since none is declared below.
+spring:
+  cloud:
+    config:
+      enabled: false
+  application:
+    name: notification-service
+
+eureka:
+  client:
+    enabled: false
+    register-with-eureka: false
+    fetch-registry: false

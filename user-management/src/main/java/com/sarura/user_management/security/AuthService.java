@@ -1,9 +1,12 @@
 package com.sarura.user_management.security;
 
+import com.sarura.user_management.entities.RefreshToken;
 import com.sarura.user_management.entities.User;
 import com.sarura.user_management.exceptions.BadRequestException;
 import com.sarura.user_management.exceptions.EmailNotVerifiedException;
+import com.sarura.user_management.exceptions.InvalidRefreshTokenException;
 import com.sarura.user_management.exceptions.UserNotFoundException;
+import com.sarura.user_management.repository.RefreshTokenRepository;
 import com.sarura.user_management.repository.UserRepository;
 import com.sarura.user_management.request.LoginRequest;
 import com.sarura.user_management.utils.Utility;
@@ -30,11 +33,17 @@ import static com.sarura.user_management.utils.Utility.isCodeValid;
 @RequiredArgsConstructor
 public class AuthService {
 
+    // How long a refresh token stays valid after being issued (see signin()). Kept as a
+    // local constant rather than config since nothing else in this pass needed it
+    // configurable - easy to promote to a @Value later if that changes.
+    private static final long REFRESH_TOKEN_VALIDITY_DAYS = 30;
+
     private final PasswordEncoder passwordEncoder;
     private final UserRepository userRepository;
     private final UserDetailServiceImpl userDetailService;
     private final JwtService jwtService;
     private final MailService mailService;
+    private final RefreshTokenRepository refreshTokenRepository;
 
 
 
@@ -146,8 +155,67 @@ public class AuthService {
         Map<String,Object> claims= new HashMap<>();
         claims.put("email",userDetails.getUsername());
         String token= jwtService.generateToken(claims,userDetails);
-        return new AuthResponse(token);
 
+        String refreshTokenValue = issueRefreshToken(user.getEmail());
+
+        return new AuthResponse(token, refreshTokenValue);
+
+    }
+
+    /**
+     * Generates a new opaque (non-JWT) refresh token, persists it, and returns its raw
+     * value. Not cryptographically derived from anything user-specific - just two
+     * concatenated random UUIDs (~244 bits of randomness), which is more than enough
+     * entropy for a bearer token that's also independently checked against the DB
+     * (existence + revoked + expiry) on every use.
+     */
+    private String issueRefreshToken(String userEmail) {
+        String refreshTokenValue = UUID.randomUUID().toString() + UUID.randomUUID().toString();
+
+        RefreshToken refreshToken = RefreshToken.builder()
+                .token(refreshTokenValue)
+                .userEmail(userEmail)
+                .expiresAt(LocalDateTime.now().plusDays(REFRESH_TOKEN_VALIDITY_DAYS))
+                .revoked(false)
+                .build();
+        refreshTokenRepository.save(refreshToken);
+
+        return refreshTokenValue;
+    }
+
+    /**
+     * Backs POST /api/v1/auth/refresh. Validates the presented opaque refresh token
+     * (exists, not revoked, not expired) and, if valid, issues a brand new access-token
+     * JWT via the same JwtService.generateToken(...) login already uses - no duplicated
+     * token-issuing logic.
+     *
+     * Deliberately does NOT rotate the refresh token itself (issue a new one / revoke
+     * this one) on every refresh - that would require also returning the new refresh
+     * token value in this endpoint's response and the mobile client persisting it on
+     * every silent refresh, which is real added complexity for a first pass. A
+     * non-rotating refresh token that can still be explicitly revoked wholesale at
+     * logout time (see logoutUser below) is a real improvement over today's "no refresh
+     * token at all", without expanding this endpoint's response shape beyond
+     * {access_token}.
+     */
+    public AuthResponse refreshAccessToken(String refreshTokenValue){
+        RefreshToken refreshToken = refreshTokenRepository.findByToken(refreshTokenValue)
+                .orElseThrow(() -> new InvalidRefreshTokenException("Invalid refresh token"));
+
+        if (refreshToken.isRevoked()){
+            throw new InvalidRefreshTokenException("Refresh token has been revoked");
+        }
+
+        if (refreshToken.getExpiresAt().isBefore(LocalDateTime.now())){
+            throw new InvalidRefreshTokenException("Refresh token has expired");
+        }
+
+        UserDetails userDetails = userDetailService.loadUserByUsername(refreshToken.getUserEmail());
+        Map<String,Object> claims = new HashMap<>();
+        claims.put("email", userDetails.getUsername());
+        String newAccessToken = jwtService.generateToken(claims, userDetails);
+
+        return new AuthResponse(newAccessToken, null);
     }
 
 
@@ -159,7 +227,24 @@ public class AuthService {
 
             if (authHeader != null && authHeader.startsWith("Bearer ")){
                 String token= authHeader.substring(7);
-                jwtService.invalidateToken(token);
+
+                try {
+                    jwtService.invalidateToken(token);
+                } catch (Exception e) {
+                    log.warn("Failed to blacklist access token during logout: {}", e.getMessage());
+                }
+
+                // Also revoke this user's refresh token(s) - a blacklisted access token
+                // alone would still let the client silently mint a fresh one via
+                // /auth/refresh right after "logging out".
+                try {
+                    String email = jwtService.extractUsername(token);
+                    List<RefreshToken> activeRefreshTokens = refreshTokenRepository.findByUserEmailAndRevokedFalse(email);
+                    activeRefreshTokens.forEach(rt -> rt.setRevoked(true));
+                    refreshTokenRepository.saveAll(activeRefreshTokens);
+                } catch (Exception e) {
+                    log.warn("Failed to revoke refresh tokens during logout: {}", e.getMessage());
+                }
             }
         }
         catch (Exception e){

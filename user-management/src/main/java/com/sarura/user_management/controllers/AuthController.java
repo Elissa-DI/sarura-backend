@@ -2,6 +2,7 @@ package com.sarura.user_management.controllers;
 
 import com.sarura.user_management.entities.domain.ApiResponse;
 import com.sarura.user_management.request.InitiatePasswordResetRequest;
+import com.sarura.user_management.request.RefreshTokenRequest;
 import com.sarura.user_management.request.ResendVerificationRequest;
 import com.sarura.user_management.request.ResetPasswordRequest;
 import com.sarura.user_management.request.VerifyEmailRequest;
@@ -38,6 +39,15 @@ public class AuthController {
         AuthResponse response= authService.signin(loginRequest);
 
         return new ApiResponse<>(HttpStatus.OK,response,"User successfully logged in").toResponseEntity();
+    }
+
+
+    @PostMapping("/refresh")
+    public ResponseEntity<ApiResponse<AuthResponse>> refreshToken(
+            @Valid @RequestBody RefreshTokenRequest request
+    ){
+        AuthResponse response = authService.refreshAccessToken(request.getRefreshToken());
+        return new ApiResponse<>(HttpStatus.OK,response,"Access token refreshed successfully").toResponseEntity();
     }
 
 
